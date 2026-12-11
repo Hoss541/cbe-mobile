@@ -1,0 +1,38 @@
+name: SkillSpector security scan
+on:
+  pull_request:
+  push:
+    branches: [main, 'security/skillspector']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install pinned NVIDIA scanner
+        run: python -m pip install 'git+https://github.com/NVIDIA/SkillSpector.git@59827668ac6286b3dd7209fa970855d0e9afa2be'
+      - name: Scan tracked agent skill bundles
+        shell: bash
+        run: |
+          set -euo pipefail
+          count=0
+          failed=0
+          while IFS= read -r -d '' file; do
+            count=$((count + 1))
+            if ! skillspector scan --no-llm --fail-on-incomplete --fail-on-findings --format json --output "$RUNNER_TEMP/skill-$count.json" -- "$(dirname "$file")"; then
+              failed=1
+            fi
+          done < <(git ls-files -z | python -c 'import sys; sys.stdout.buffer.write(b"".join(p+b"\0" for p in sys.stdin.buffer.read().split(b"\0") if p.rsplit(b"/",1)[-1].lower()==b"skill.md"))')
+          echo "Skill manifests scanned: $count" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$count" -eq 0 ]; then
+            echo "No tracked SKILL.md manifests found; application and locally installed skills were not assessed." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$failed"
